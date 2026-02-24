@@ -6,6 +6,9 @@
 #include "Walnut/Timer.h"
 #include "Renderer.h"
 #include "Camera.h"
+#include "Scene.h"
+#include "glm/gtc/type_ptr.hpp"
+
 
 using namespace Walnut;
 
@@ -13,7 +16,27 @@ class ExampleLayer : public Walnut::Layer
 {
 public:
 	ExampleLayer()
-		:m_Camera(45.0f, 0.1f, 100.0f) {};
+		:m_Camera(45.0f, 0.1f, 100.0f)
+	{
+		/*m_Scene.Sphere.push_back(Sphere{ {0.0f,0.0f,0.0f},0.5f,{1.0f,0.0f,1.0f} });*/
+
+		{
+			Shpere sphere;
+			sphere.position = { 0.0f,0.0f,0.0f };
+			sphere.albedo = { 1.0f,0.0f,1.0f };
+			sphere.Radius = 0.5f;
+			m_Scene.Sphere.push_back(sphere);
+		}
+		{
+			Shpere sphere;
+			sphere.position = { 0.5f,0.0f,-5.0f };
+			sphere.albedo = { 0.2f,0.3f,1.0f };
+			sphere.Radius = 1.5f;
+			m_Scene.Sphere.push_back(sphere);
+
+		}
+	
+	};
 
 	virtual void OnUpdate(float ts) override
 	{
@@ -30,6 +53,19 @@ public:
 		};
 		ImGui::End();
 		
+		ImGui::Begin("scene");
+		for(size_t i = 0; i < m_Scene.Sphere.size();i++)
+		{
+			ImGui::PushID((int)i);
+			ImGui::DragFloat3("Position", glm::value_ptr(m_Scene.Sphere[i].position),0.1f);
+			ImGui::DragFloat("Radius", &m_Scene.Sphere[i].Radius,0.1f);
+			ImGui::ColorEdit3("Albedo", glm::value_ptr(m_Scene.Sphere[i].albedo));
+			ImGui::PopID();
+		}
+		
+		ImGui::End();
+
+
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 		ImGui::Begin("Viewport");
         
@@ -53,7 +89,7 @@ public:
 
 		m_Renderer.OnResize(m_ViewportWidth, m_ViewportHeight);
 		m_Camera.OnResize(m_ViewportWidth, m_ViewportHeight);
-		m_Renderer.Render(m_Camera);
+		m_Renderer.Render(m_Scene,m_Camera);
 
 		m_LastRenderTime = timer.ElapsedMillis();
 	}
@@ -61,6 +97,7 @@ public:
 private:
 	Renderer m_Renderer;
 	Camera m_Camera{ 45.0f, 0.1f, 100.0f };
+	Scene m_Scene;
 	std::shared_ptr<Image> m_Image;
 	uint32_t *m_ImageData = nullptr;
 	uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;

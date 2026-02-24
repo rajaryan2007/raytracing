@@ -4,6 +4,8 @@
 #include "defines.h"
 #include "glm/glm.hpp"
 #include "Ray.h"
+#include "Scene.h"
+
 
 class Camera;
 class Renderer {
@@ -11,12 +13,26 @@ public:
 	Renderer() = default;
 
 	void OnResize(uint32_t width, uint32_t height);
-	void Render(const Camera& camera);
+	void Render(const Scene& scene,const Camera& camera);
 
 	std::shared_ptr<Walnut::Image> GetFinalImage() const { return m_FinalImage; }
 private:
-	glm::vec4 TraceRay(const Ray& ray);
+	struct hitPayload
+	{
+		f32 HitDistance;
+		glm::vec3 WorldPosition;
+		glm::vec3 WorldNormal;
 
+        i32 ObjectIndex;
+	};
+
+	glm::vec4 PerPixel(u32 x,u32 y);
+	hitPayload TraceRay(const Ray& ray);
+	hitPayload ClosesHit(const Ray& ray,f32 hitDistance,i32 objectIndex);
+	hitPayload Miss(const Ray& ray);
+
+	const Scene* m_ActiveScene = nullptr;
+	const Camera* m_ActiveCamera = nullptr;
 	std::shared_ptr<Walnut::Image> m_FinalImage;
 	u32* m_ImageData = nullptr;
 
