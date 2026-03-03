@@ -6,6 +6,6 @@ with ImGui
 with Walnut
 and the cherno series
 
-![Raytracing Demo](assets/demo.png)
+![Raytracing Demo](assests/demo.png)
 
 
