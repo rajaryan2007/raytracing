@@ -3,6 +3,8 @@
 #include "Walnut/Random.h"
 #include "glm/glm.hpp"
 #include "Camera.h"
+#include <execution>
+
 
 namespace Utils
 {
@@ -17,6 +19,29 @@ namespace Utils
 
 		return (a << 24) | (b << 16) | (g << 8) | r;
 	}
+
+	static u32 wang_hash(u32 seed)
+	{
+		seed = (seed ^ 61) ^ (seed >> 16);
+		seed *= 9;
+		seed = seed ^ (seed >> 4);
+		seed *= 0x27d4eb2d;
+		seed = seed ^ (seed >> 15);
+		return seed;
+	}
+
+	static float RandomFloat(u32& seed)
+	{
+		return (float)wang_hash(seed) / (float)std::numeric_limits<u32>::max();
+	}
+
+	static glm::vec3 InUnitSphere(u32& seed)
+	{
+		float z = RandomFloat(seed) * 2.0f - 1.0f;
+		float a = RandomFloat(seed) * 2.0f * 3.1415926f;
+		float r = sqrt(1.0f - z * z);
+		return glm::vec3(r * cos(a), r * sin(a), z);
+	}
 }
 
 void Renderer::Render(const Scene& scene, const Camera& camera)
@@ -30,13 +55,48 @@ void Renderer::Render(const Scene& scene, const Camera& camera)
 	m_ActiveScene = &scene;
 	m_ActiveCamera = &camera;
 
+	/*if(m_Settings.Accumulate)
+	{
+		for (uint32_t i = 0; i < width * height; i++)
+			m_AccumulationData[i] *= (float)m_FrameIndex / (m_FrameIndex + 1);
+	}*/
+
+	if(m_FrameIndex == 1)
+	{
+		for (uint32_t i = 0; i < width * height; i++)
+			m_AccumulationData[i] = glm::vec4(0.0f);
+	}
+
 	const std::vector<glm::vec3>& rayDirections = camera.GetRayDirections();
 
+	
+#define MT
+#ifdef MT
+ 
+
+	std::for_each(std::execution::par,m_ImageVerticalIter.begin(), m_ImageVerticalIter.end(), [this](uint32_t& y) 
+		{
+			std::for_each(std::execution::par,m_ImageHorizontalIter.begin(), m_ImageHorizontalIter.end(), [this, y](uint32_t& x)
+				{
+					uint32_t index = x + y * m_FinalImage->GetWidth();
+					Ray ray;
+					ray.Origin = m_ActiveCamera->GetPosition();
+					ray.Direction = m_ActiveCamera->GetRayDirections()[index];
+					glm::vec4 color = PerPixel(x, y);
+					m_AccumulationData[index] += color;
+					glm::vec4 accumulatedColor = m_AccumulationData[index] / (float)m_FrameIndex;
+					accumulatedColor = glm::pow(accumulatedColor, glm::vec4(1.0f / 2.2f)); // Gamma correction
+					m_ImageData[index] = Utils::ConvertRGBA(accumulatedColor);
+			   });
+		});
+#else
 	for (uint32_t y = 0; y < height; y++)
 	{
 		for (uint32_t x = 0; x < width; x++)
 		{
 			uint32_t index = x + y * width;
+
+			
 
 			Ray ray;
 			ray.Origin = camera.GetPosition();
@@ -44,11 +104,22 @@ void Renderer::Render(const Scene& scene, const Camera& camera)
 
 			glm::vec4 color = PerPixel(x, y);
 
-			m_ImageData[index] = Utils::ConvertRGBA(color);
-		}
-	}
+			m_AccumulationData[index] += color;
+			glm::vec4 accumulatedColor = m_AccumulationData[index] / (float)m_FrameIndex;
 
+			accumulatedColor = glm::pow(accumulatedColor, glm::vec4(1.0f / 2.2f)); // Gamma correction
+			m_ImageData[index] = Utils::ConvertRGBA(accumulatedColor);
+		}
+	 }
+#endif
 	m_FinalImage->SetData(m_ImageData);
+
+	if(m_Settings.Accumulate)
+		m_FrameIndex++;
+	else
+	{
+		m_FrameIndex = 1;
+	}
 }
 
 glm::vec4 Renderer::PerPixel(u32 x, u32 y)
@@ -59,33 +130,40 @@ glm::vec4 Renderer::PerPixel(u32 x, u32 y)
 	ray.Direction = m_ActiveCamera->GetRayDirections()[x + y * width];
 
 	glm::vec3 color(0.0f);
-	f32 multiplier = 1.0f;
-	i32 bounces = 2;
+	glm::vec3 Contribution(1.0f);
+	u32 seed = x * width + y;
+	seed *= m_FrameIndex;
+
+	 constexpr i32 bounces = 5;
 	for (i32 i = 0; i < bounces; i++)
-	{
+	{    
+		seed += i;
 		Renderer::hitPayload payload = TraceRay(ray);
 
 		if (payload.HitDistance < 0.0f) {
-			glm::vec3 skyColor = glm::vec3(0.2, 0.4, 0.6) * multiplier;
-			color += skyColor * multiplier;
+			glm::vec3 skyColor = glm::vec3(0.6, 0.7, 0.9) * Contribution;
+			//color += skyColor * Contribution;
 			
 			break;
 		}
-			
 
-
-		glm::vec3 lightDir = glm::normalize(glm::vec3(-1.0f, -1.0f, -1.0f));
-		float lightIntensity = glm::max(glm::dot(payload.WorldNormal, -lightDir), 0.0f);
+		/*glm::vec3 lightDir = glm::normalize(glm::vec3(1.0f, 1.0f, -1.0f));
+		float lightIntensity = glm::max(glm::dot(payload.WorldNormal, -lightDir), 0.0f);*/
 
 		const Shpere& sphere = m_ActiveScene->Sphere[payload.ObjectIndex];
-		glm::vec3 sphereColor = sphere.albedo * lightIntensity;
+		const Material& Materials = m_ActiveScene->Materials[sphere.MaterialIndex];
+	/*	glm::vec3 sphereColor = Materials.albedo * lightIntensity;*/
 
-		color += sphereColor * multiplier;
+		//color += Materials.albedo * Contribution;
 
-		multiplier *= 0.7f;
+		Contribution *= Materials.albedo;
+		color += Materials.GetEmission() ;
 
 		ray.Origin = payload.WorldPosition + payload.WorldNormal * 0.001f;
-		ray.Direction = glm::reflect(ray.Direction, payload.WorldNormal) + Walnut::Random::InUnitSphere() * 0.1f;
+		/*ray.Direction = glm::reflect(ray.Direction, payload.WorldNormal + Materials.roughness * Walnut::Random::Vec3(-0.5f,0.5f));*/
+	    
+		ray.Direction = glm::normalize(payload.WorldNormal + Utils::InUnitSphere(seed));
+	
 	}
 
 
@@ -177,4 +255,19 @@ void Renderer::OnResize(u32 width, u32 height)
 
 	delete[] m_ImageData;
 	m_ImageData = new uint32_t[width * height];
+
+	delete[] m_AccumulationData;
+	m_AccumulationData = new glm::vec4[width * height];
+
+	m_ImageHorizontalIter.resize(width);
+	m_ImageVerticalIter.resize(height);
+
+	for (u32 i = 0; i < height; i++)
+	{
+		m_ImageVerticalIter[i] = i;
+	}
+	for (u32 i = 0; i < width; i++)
+	{
+		m_ImageHorizontalIter[i] = i;
+	}
 }
